@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
-import { ResumeData, WorkExperience, Education, Certification, Project } from '../types';
+import { ResumeData, WorkExperience, Education, Certification, Project, CustomContactField, SkillCategory } from '../types';
 import { extractTextFromFile } from '../utils/fileExtractor';
 import { SectionReorderer } from './SectionReorderer';
+import { getEffectiveSkillCategories } from '../utils/resumeHelpers';
 import { 
   User, 
   Briefcase, 
@@ -21,7 +22,11 @@ import {
   GripVertical,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Eye,
+  EyeOff,
+  Globe,
+  Link as LinkIcon
 } from 'lucide-react';
 
 interface CommaSeparatedInputProps {
@@ -106,6 +111,129 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
       personalInfo: {
         ...resume.personalInfo,
         [field]: value
+      }
+    });
+  };
+
+  const toggleContactVisibility = (fieldKey: string) => {
+    const currentVis = resume.personalInfo.visibleFields || {};
+    const isCurrentlyHidden = currentVis[fieldKey] === false;
+    const newVis = {
+      ...currentVis,
+      [fieldKey]: isCurrentlyHidden ? true : false
+    };
+    onChange({
+      ...resume,
+      personalInfo: {
+        ...resume.personalInfo,
+        visibleFields: newVis
+      }
+    });
+  };
+
+  const addCustomContactField = () => {
+    const newCustom: CustomContactField = {
+      id: 'custom-' + Date.now(),
+      label: 'Portfolio / Link',
+      value: 'portfolio.dev/alex',
+      visible: true
+    };
+    const currentCustoms = resume.personalInfo.customFields || [];
+    onChange({
+      ...resume,
+      personalInfo: {
+        ...resume.personalInfo,
+        customFields: [...currentCustoms, newCustom]
+      }
+    });
+  };
+
+  const updateCustomContactField = (id: string, field: keyof CustomContactField, val: any) => {
+    const currentCustoms = resume.personalInfo.customFields || [];
+    const updated = currentCustoms.map(cf => cf.id === id ? { ...cf, [field]: val } : cf);
+    onChange({
+      ...resume,
+      personalInfo: {
+        ...resume.personalInfo,
+        customFields: updated
+      }
+    });
+  };
+
+  const deleteCustomContactField = (id: string) => {
+    const currentCustoms = resume.personalInfo.customFields || [];
+    const updated = currentCustoms.filter(cf => cf.id !== id);
+    onChange({
+      ...resume,
+      personalInfo: {
+        ...resume.personalInfo,
+        customFields: updated
+      }
+    });
+  };
+
+  // Skill Categories Helpers
+  const getCurrentSkillCategories = (): SkillCategory[] => {
+    return getEffectiveSkillCategories(resume.skills);
+  };
+
+  const addSkillCategory = () => {
+    const currentCats = getCurrentSkillCategories();
+    const newCat: SkillCategory = {
+      id: 'cat-' + Date.now(),
+      name: 'New Skill Category',
+      skills: ['Skill 1', 'Skill 2']
+    };
+    const updatedCats = [...currentCats, newCat];
+    onChange({
+      ...resume,
+      skills: {
+        ...resume.skills,
+        categories: updatedCats
+      }
+    });
+  };
+
+  const updateSkillCategory = (catId: string, name: string, skills: string[]) => {
+    const currentCats = getCurrentSkillCategories();
+    const updatedCats = currentCats.map(c => c.id === catId ? { ...c, name, skills } : c);
+    onChange({
+      ...resume,
+      skills: {
+        ...resume.skills,
+        categories: updatedCats
+      }
+    });
+  };
+
+  const deleteSkillCategory = (catId: string) => {
+    const currentCats = getCurrentSkillCategories();
+    const updatedCats = currentCats.filter(c => c.id !== catId);
+    onChange({
+      ...resume,
+      skills: {
+        ...resume.skills,
+        categories: updatedCats
+      }
+    });
+  };
+
+  const moveSkillCategory = (catId: string, direction: 'up' | 'down') => {
+    const currentCats = [...getCurrentSkillCategories()];
+    const idx = currentCats.findIndex(c => c.id === catId);
+    if (idx === -1) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= currentCats.length) return;
+    
+    const temp = currentCats[idx];
+    currentCats[idx] = currentCats[targetIdx];
+    currentCats[targetIdx] = temp;
+
+    onChange({
+      ...resume,
+      skills: {
+        ...resume.skills,
+        categories: currentCats
       }
     });
   };
@@ -438,89 +566,300 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
         
         {/* SECTION: Contact Info */}
         {activeSection === 'contact' && (
-          <div className="space-y-4">
-            <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-              <User className="w-5 h-5 text-blue-600" />
-              <span>Contact Details & Header Info</span>
-            </h3>
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                <User className="w-5 h-5 text-blue-600" />
+                <span>Contact Details & Header Info</span>
+              </h3>
+              <span className="text-2xs text-slate-500 font-medium">
+                Click <Eye className="w-3.5 h-3.5 inline mx-0.5 text-blue-600" /> / <EyeOff className="w-3.5 h-3.5 inline mx-0.5 text-slate-400" /> to toggle section visibility on resume preview
+              </span>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              {/* Full Name */}
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name *</label>
                 <input
                   type="text"
                   value={resume.personalInfo.fullName}
                   onChange={(e) => updatePersonalInfo('fullName', e.target.value)}
                   placeholder="e.g. Alex Vance"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none font-medium"
                 />
               </div>
 
+              {/* Target Job Title */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Target Job Title *</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">Target Job Title</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('jobTitle')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                    title={resume.personalInfo.visibleFields?.jobTitle === false ? "Hidden from resume header" : "Visible in resume header"}
+                  >
+                    {resume.personalInfo.visibleFields?.jobTitle === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={resume.personalInfo.jobTitle}
                   onChange={(e) => updatePersonalInfo('jobTitle', e.target.value)}
                   placeholder="e.g. Senior Software Engineer"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.jobTitle === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
 
+              {/* Email Address */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address *</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">Email Address</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('email')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                  >
+                    {resume.personalInfo.visibleFields?.email === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
                 <input
                   type="email"
                   value={resume.personalInfo.email}
                   onChange={(e) => updatePersonalInfo('email', e.target.value)}
                   placeholder="alex.vance@example.com"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.email === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
 
+              {/* Phone Number */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number *</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">Phone Number</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('phone')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                  >
+                    {resume.personalInfo.visibleFields?.phone === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={resume.personalInfo.phone}
                   onChange={(e) => updatePersonalInfo('phone', e.target.value)}
                   placeholder="+1 (555) 019-2831"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.phone === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
 
+              {/* Location */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Location (City, State / Country) *</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">Location (City, State / Country)</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('location')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                  >
+                    {resume.personalInfo.visibleFields?.location === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={resume.personalInfo.location}
                   onChange={(e) => updatePersonalInfo('location', e.target.value)}
                   placeholder="San Francisco, CA"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.location === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
 
+              {/* LinkedIn Profile */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">LinkedIn Profile Link</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">LinkedIn Profile Link</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('linkedin')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                  >
+                    {resume.personalInfo.visibleFields?.linkedin === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={resume.personalInfo.linkedin}
                   onChange={(e) => updatePersonalInfo('linkedin', e.target.value)}
                   placeholder="linkedin.com/in/alexvance"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.linkedin === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
 
+              {/* GitHub Profile */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">GitHub Profile Link</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">GitHub Profile Link</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('github')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                  >
+                    {resume.personalInfo.visibleFields?.github === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={resume.personalInfo.github || ''}
                   onChange={(e) => updatePersonalInfo('github', e.target.value)}
                   placeholder="github.com/alexvance"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.github === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
+
+              {/* Personal Website / Portfolio */}
+              <div className="sm:col-span-2">
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-semibold text-slate-700">Website / Portfolio Link</label>
+                  <button
+                    type="button"
+                    onClick={() => toggleContactVisibility('website')}
+                    className="flex items-center text-2xs text-slate-500 hover:text-blue-600 font-medium"
+                  >
+                    {resume.personalInfo.visibleFields?.website === false ? (
+                      <span className="flex items-center text-slate-400 gap-1"><EyeOff className="w-3.5 h-3.5" /> Hidden</span>
+                    ) : (
+                      <span className="flex items-center text-blue-600 gap-1"><Eye className="w-3.5 h-3.5" /> Visible</span>
+                    )}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={resume.personalInfo.website || ''}
+                  onChange={(e) => updatePersonalInfo('website', e.target.value)}
+                  placeholder="alexvance.dev or portfolio link"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none transition-all ${
+                    resume.personalInfo.visibleFields?.website === false 
+                      ? 'border-slate-200 bg-slate-50 text-slate-400' 
+                      : 'border-slate-300 focus:ring-2 focus:ring-indigo-500'
+                  }`}
+                />
+              </div>
+            </div>
+
+            {/* Custom Subsections & Links Section */}
+            <div className="pt-4 border-t border-slate-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                    Additional Contact Details & Custom Links
+                  </h4>
+                  <p className="text-2xs text-slate-500">
+                    Add custom fields like Kaggle, Medium, Blog, Discord, ORCID, or Work Authorization status.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addCustomContactField}
+                  className="flex items-center space-x-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-2xs font-bold px-2.5 py-1.5 rounded-lg transition-colors border border-slate-300"
+                >
+                  <Plus className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Add Detail / Link</span>
+                </button>
+              </div>
+
+              {(resume.personalInfo.customFields || []).length === 0 ? (
+                <div className="text-center py-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-2xs text-slate-500">
+                  No custom details added. Click "+ Add Detail / Link" to append additional contact fields.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {(resume.personalInfo.customFields || []).map((cf) => (
+                    <div key={cf.id} className="flex items-center gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                      <input
+                        type="text"
+                        value={cf.label}
+                        onChange={(e) => updateCustomContactField(cf.id, 'label', e.target.value)}
+                        placeholder="Label (e.g. Kaggle)"
+                        className="w-1/3 px-2 py-1.5 border border-slate-300 bg-white rounded text-xs outline-none focus:ring-1 focus:ring-blue-500 font-medium"
+                      />
+                      <input
+                        type="text"
+                        value={cf.value}
+                        onChange={(e) => updateCustomContactField(cf.id, 'value', e.target.value)}
+                        placeholder="Value or URL (e.g. kaggle.com/username)"
+                        className="flex-1 px-2 py-1.5 border border-slate-300 bg-white rounded text-xs outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateCustomContactField(cf.id, 'visible', cf.visible === false ? true : false)}
+                        className={`p-1.5 rounded transition-colors ${
+                          cf.visible === false ? 'text-slate-400 hover:bg-slate-200' : 'text-blue-600 hover:bg-blue-50'
+                        }`}
+                        title={cf.visible === false ? "Hidden from preview" : "Visible in preview"}
+                      >
+                        {cf.visible === false ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteCustomContactField(cf.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-slate-200 transition-colors"
+                        title="Delete Detail"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -681,68 +1020,108 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
 
         {/* SECTION: Skills */}
         {activeSection === 'skills' && (
-          <div className="space-y-4">
-            <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-              <Wrench className="w-5 h-5 text-indigo-600" />
-              <span>Skills & Technical Categorization</span>
-            </h3>
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                  <Wrench className="w-5 h-5 text-indigo-600" />
+                  <span>Skills & Technical Categorization</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Add, remove, or customize skill categories to organize your core competencies for ATS parsers.
+                </p>
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Hard Skills (Comma-separated)
-              </label>
-              <CommaSeparatedInput
-                rows={3}
-                value={resume.skills.hardSkills || []}
-                onChange={(items) => onChange({
-                  ...resume,
-                  skills: {
-                    ...resume.skills,
-                    hardSkills: items
-                  }
-                })}
-                placeholder="TypeScript, Node.js, React, PostgreSQL, REST APIs, Microservices..."
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs leading-relaxed"
-              />
+              <button
+                type="button"
+                onClick={addSkillCategory}
+                className="flex items-center space-x-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Skill Category</span>
+              </button>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tools & Frameworks (Comma-separated)
-              </label>
-              <CommaSeparatedInput
-                rows={3}
-                value={resume.skills.toolsAndFrameworks || []}
-                onChange={(items) => onChange({
-                  ...resume,
-                  skills: {
-                    ...resume.skills,
-                    toolsAndFrameworks: items
-                  }
-                })}
-                placeholder="AWS, Docker, Kubernetes, Git, Jira, Redis, Kafka..."
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs leading-relaxed"
-              />
-            </div>
+            {getCurrentSkillCategories().length === 0 ? (
+              <div className="text-center py-8 bg-slate-50 rounded-xl border border-dashed border-slate-300 p-6">
+                <Wrench className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-700">No Skill Categories Found</p>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  Organizing skills into distinct categories (e.g., Languages, Frameworks, Cloud & DevOps) helps ATS and recruiters evaluate your expertise quickly.
+                </p>
+                <button
+                  type="button"
+                  onClick={addSkillCategory}
+                  className="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-xs inline-flex items-center space-x-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create First Category</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {getCurrentSkillCategories().map((cat, idx, arr) => (
+                  <div key={cat.id} className="p-4 border border-slate-200 rounded-xl bg-slate-50/50 space-y-3 relative">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <div className="flex items-center gap-2 flex-1">
+                        <span className="text-2xs font-bold text-slate-400 uppercase tracking-wider">
+                          Cat #{idx + 1}
+                        </span>
+                        <input
+                          type="text"
+                          value={cat.name}
+                          onChange={(e) => updateSkillCategory(cat.id, e.target.value, cat.skills)}
+                          placeholder="Category Name (e.g. Languages & Frameworks)"
+                          className="font-bold text-sm text-slate-800 bg-white px-2.5 py-1 border border-slate-300 rounded-md flex-1 outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Methodologies & Soft Skills (Comma-separated)
-              </label>
-              <CommaSeparatedInput
-                rows={2}
-                value={resume.skills.softSkills || []}
-                onChange={(items) => onChange({
-                  ...resume,
-                  skills: {
-                    ...resume.skills,
-                    softSkills: items
-                  }
-                })}
-                placeholder="Technical Leadership, Cross-Functional Leadership, Agile/Scrum, Problem Solving..."
-                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs leading-relaxed"
-              />
-            </div>
+                      <div className="flex items-center space-x-1">
+                        <button
+                          type="button"
+                          onClick={() => moveSkillCategory(cat.id, 'up')}
+                          disabled={idx === 0}
+                          className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 rounded hover:bg-slate-200 transition-colors"
+                          title="Move Category Up"
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveSkillCategory(cat.id, 'down')}
+                          disabled={idx === arr.length - 1}
+                          className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 rounded hover:bg-slate-200 transition-colors"
+                          title="Move Category Down"
+                        >
+                          <ArrowDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteSkillCategory(cat.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-slate-200 transition-colors"
+                          title="Delete Category"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-2xs font-semibold text-slate-600 mb-1">
+                        Skills in this Category (Comma-separated)
+                      </label>
+                      <CommaSeparatedInput
+                        rows={2}
+                        value={cat.skills || []}
+                        onChange={(items) => updateSkillCategory(cat.id, cat.name, items)}
+                        placeholder="e.g. Python, Java, C++, TypeScript, Go..."
+                        className="w-full p-2.5 border border-slate-300 bg-white rounded-lg text-xs leading-relaxed outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

@@ -6,7 +6,9 @@ import {
   signOut, 
   onAuthStateChanged,
   User,
-  updateProfile
+  updateProfile,
+  GoogleAuthProvider,
+  signInWithPopup
 } from 'firebase/auth';
 import { 
   getFirestore, 
@@ -35,7 +37,7 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 
 // Use named firestore database ID if specified in config, otherwise default
-const databaseId = firebaseConfigData.firestoreDatabaseId;
+const databaseId = (firebaseConfigData as any).firestoreDatabaseId;
 export const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 
 export { 
@@ -44,6 +46,8 @@ export {
   signOut, 
   onAuthStateChanged,
   updateProfile,
+  GoogleAuthProvider,
+  signInWithPopup,
   doc, 
   setDoc, 
   getDoc, 

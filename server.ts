@@ -225,9 +225,36 @@ Respond ONLY with valid JSON matching this schema:
       "experienceIndex": number,
       "originalBullet": "String",
       "suggestedBullet": "String",
-      "reason": "String"
+      "reason": "String",
+      "keywordsAdded": ["String"]
     }
   ],
+  "missingPoints": [
+    {
+      "category": "Hard Skill" | "Tool & Tech" | "Responsibility" | "Qualification" | "Keyword Frequency",
+      "title": "String",
+      "description": "String",
+      "importance": "critical" | "high" | "medium",
+      "suggestedAction": "String",
+      "keyword": "String"
+    }
+  ],
+  "keywordAnalysis": [
+    {
+      "keyword": "String",
+      "category": "skill" | "tool" | "concept" | "soft-skill",
+      "countInJd": number,
+      "countInResume": number,
+      "status": "matched" | "missing" | "low-frequency",
+      "whereFound": ["String"]
+    }
+  ],
+  "tailoredSkills": {
+    "hardSkills": ["String"],
+    "toolsAndFrameworks": ["String"],
+    "softSkills": ["String"]
+  },
+  "tailoredJobTitle": "String",
   "actionableTips": [
     {
       "category": "String",

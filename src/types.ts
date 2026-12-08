@@ -1,3 +1,21 @@
+export interface CustomContactField {
+  id: string;
+  label: string;
+  value: string;
+  visible?: boolean;
+}
+
+export interface VisibleContactFields {
+  jobTitle?: boolean;
+  email?: boolean;
+  phone?: boolean;
+  location?: boolean;
+  linkedin?: boolean;
+  github?: boolean;
+  website?: boolean;
+  [key: string]: boolean | undefined;
+}
+
 export interface PersonalInfo {
   fullName: string;
   jobTitle: string;
@@ -7,6 +25,8 @@ export interface PersonalInfo {
   linkedin: string;
   github: string;
   website: string;
+  visibleFields?: VisibleContactFields;
+  customFields?: CustomContactField[];
 }
 
 export interface WorkExperience {
@@ -33,11 +53,18 @@ export interface Education {
   highlights?: string[];
 }
 
+export interface SkillCategory {
+  id: string;
+  name: string;
+  skills: string[];
+}
+
 export interface SkillsData {
   hardSkills: string[];
   softSkills: string[];
   toolsAndFrameworks: string[];
   languages: string[];
+  categories?: SkillCategory[];
 }
 
 export interface Certification {
@@ -70,7 +97,7 @@ export interface ResumeData {
   skills: SkillsData;
   certifications: Certification[];
   projects: Project[];
-  templateId: 'classic-ats' | 'modern-corporate' | 'tech-minimal' | 'executive-clean' | 'academic-standard';
+  templateId: 'classic-ats' | 'faang-tech-ats' | 'modern-corporate' | 'tech-minimal' | 'executive-clean' | 'academic-standard';
   sectionOrder?: SectionId[];
   fontFamily?: 'Calibri' | 'Arial' | 'Times New Roman' | 'Georgia' | 'Helvetica' | 'Garamond';
   fontSize?: 'compact' | 'standard' | 'spacious';
@@ -82,6 +109,19 @@ export type PortalType = 'workday' | 'greenhouse' | 'lever' | 'taleo';
 
 export type CheckStatus = 'pass' | 'warning' | 'fail';
 
+export interface AffectedLineInfo {
+  id?: string;
+  section: string; // e.g. "Work Experience: TechCorp (Senior Developer)"
+  lineIndex?: number;
+  originalText: string;
+  highlightText?: string; // problem phrase or keyword
+  suggestedFix?: string; // recommended replacement
+  itemType?: 'bullet' | 'summary' | 'contact' | 'date' | 'skill' | 'heading' | 'formatting' | 'pronoun';
+  expId?: string;
+  bulletIndex?: number;
+  fieldKey?: string;
+}
+
 export interface AtsCheckResult {
   id: number;
   name: string;
@@ -91,6 +131,9 @@ export interface AtsCheckResult {
   message: string;
   actionableFix: string;
   affectedPortal: PortalType[] | 'all';
+  affectedLines?: AffectedLineInfo[];
+  severity?: 'critical' | 'high' | 'medium' | 'low';
+  deduction?: number;
 }
 
 export interface PortalCompatibilityScore {
@@ -122,8 +165,27 @@ export interface OverallAtsReport {
   };
 }
 
+export interface MissingPointItem {
+  category: 'Hard Skill' | 'Tool & Tech' | 'Responsibility' | 'Qualification' | 'Keyword Frequency';
+  title: string;
+  description: string;
+  importance: 'critical' | 'high' | 'medium';
+  suggestedAction: string;
+  keyword?: string;
+}
+
+export interface KeywordDetail {
+  keyword: string;
+  category: 'skill' | 'tool' | 'concept' | 'soft-skill';
+  countInJd: number;
+  countInResume: number;
+  status: 'matched' | 'missing' | 'low-frequency';
+  whereFound?: string[];
+}
+
 export interface JobDescriptionMatch {
   jobTitle: string;
+  targetJobTitle?: string;
   companyName?: string;
   matchScore: number;
   missingHardSkills: string[];
@@ -137,5 +199,19 @@ export interface JobDescriptionMatch {
     originalBullet: string;
     suggestedBullet: string;
     reason: string;
+    keywordsAdded?: string[];
+  }[];
+  missingPoints?: MissingPointItem[];
+  keywordAnalysis?: KeywordDetail[];
+  tailoredSkills?: {
+    hardSkills: string[];
+    toolsAndFrameworks: string[];
+    softSkills: string[];
+  };
+  tailoredJobTitle?: string;
+  actionableTips?: {
+    category: string;
+    title: string;
+    description: string;
   }[];
 }

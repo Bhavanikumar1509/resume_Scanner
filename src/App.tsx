@@ -3,8 +3,10 @@ import { ResumeData, OverallAtsReport, JobDescriptionMatch } from './types';
 import { SAMPLE_RESUMES } from './data/sampleResumes';
 import { runFullAtsScan } from './utils/atsChecker';
 import { heuristicParseResumeText } from './utils/heuristicParser';
-import { exportToPdf, exportToDocx, exportToPlainText } from './utils/exporters';
-import { auth, onAuthStateChanged, User } from './lib/firebase';
+import { exportToPdf, exportToDocx, exportToPlainText, exportToGoogleDocs } from './utils/exporters';
+import { getGoogleAccessToken } from './utils/googleAuth';
+import { analyzeJobDescriptionMatch, optimizeResumeTo100PercentAts } from './utils/jobMatcher';
+import { auth, onAuthStateChanged, User, db, collection, query, where, getDocs } from './lib/firebase';
 import { Header } from './components/Header';
 import { AtsExplanationBanner } from './components/AtsExplanationBanner';
 import { ResumeActionBanner } from './components/ResumeActionBanner';
@@ -17,14 +19,28 @@ import { AtsCheckerPanel } from './components/AtsCheckerPanel';
 import { ParserSimulator } from './components/ParserSimulator';
 import { JobTailorModal } from './components/JobTailorModal';
 import { Dashboard } from './components/Dashboard';
+import { PdfPreviewModal } from './components/PdfPreviewModal';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'editor' | 'checker' | 'parser' | 'tailor' | 'dashboard'>('editor');
-  const [resume, setResume] = useState<ResumeData>(SAMPLE_RESUMES[0]);
+  const [resume, setResume] = useState<ResumeData>(() => {
+    try {
+      const stored = localStorage.getItem('resumeup_last_active_resume');
+      if (stored) {
+        return JSON.parse(stored);
+      }
+    } catch (e) {
+      console.warn('Error restoring last active resume:', e);
+    }
+    return SAMPLE_RESUMES[0];
+  });
+  const [savedResumesCount, setSavedResumesCount] = useState<number>(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isSavedResumesModalOpen, setIsSavedResumesModalOpen] = useState(false);
+  const [isPdfPreviewOpen, setIsPdfPreviewOpen] = useState(false);
+  const [gdocPublicUrl, setGdocPublicUrl] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<any>(() => {
     try {
       const stored = localStorage.getItem('resumeup_custom_user');
@@ -33,6 +49,70 @@ export default function App() {
       return null;
     }
   });
+
+  // Auto-save active resume locally
+  useEffect(() => {
+    try {
+      localStorage.setItem('resumeup_last_active_resume', JSON.stringify(resume));
+    } catch (e) {
+      console.warn('Local active save warning:', e);
+    }
+  }, [resume]);
+
+  // Synchronize Cloud Saved Resumes on boot / auth change
+  const syncCloudResumes = async () => {
+    let items: any[] = [];
+    const uid = currentUser?.uid || 'guest';
+
+    // 1. Read local storage fallback
+    try {
+      const localKey = `resumeup_saved_${uid}`;
+      const localRaw = localStorage.getItem(localKey);
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) {
+          items = [...parsed];
+        }
+      }
+    } catch (e) {
+      console.warn('Local saved resume read error:', e);
+    }
+
+    // 2. Query Firestore if logged in
+    if (currentUser?.uid) {
+      try {
+        const q = query(
+          collection(db, 'resumes'),
+          where('userId', '==', currentUser.uid)
+        );
+        const snapshot = await getDocs(q);
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data();
+          if (!items.some(i => i.id === docSnap.id)) {
+            items.push({ ...data, id: docSnap.id });
+          }
+        });
+      } catch (fsErr) {
+        console.warn('Firestore cloud fetch error:', fsErr);
+      }
+    }
+
+    setSavedResumesCount(items.length);
+
+    // 3. Auto-load latest cloud saved resume if current resume is sample default or empty
+    if (items.length > 0) {
+      items.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+      const latestSaved = items[0];
+      const isSample = SAMPLE_RESUMES.some(s => s.id === resume.id);
+      const hasActiveLocalStorage = Boolean(localStorage.getItem('resumeup_last_active_resume'));
+
+      if (latestSaved && latestSaved.resumeData && (!hasActiveLocalStorage || isSample)) {
+        setResume(latestSaved.resumeData);
+        setToastMessage(`Restored cloud resume: "${latestSaved.title}"`);
+        setTimeout(() => setToastMessage(null), 3500);
+      }
+    }
+  };
 
   // Auth listener
   useEffect(() => {
@@ -55,6 +135,10 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    syncCloudResumes();
+  }, [currentUser]);
+
   // Compute 28-point ATS Scan Report
   const atsReport: OverallAtsReport = useMemo(() => {
     return runFullAtsScan(resume);
@@ -66,16 +150,8 @@ export default function App() {
   };
 
   // Export handlers
-  const handleExportPdf = async () => {
-    try {
-      showToast('Generating high-resolution vector PDF...');
-      const fileName = `${(resume.personalInfo.fullName || 'Resume').trim().replace(/\s+/g, '_')}_Resume.pdf`;
-      await exportToPdf('resume-preview-document', fileName, resume);
-      showToast('PDF downloaded successfully!');
-    } catch (err) {
-      console.error(err);
-      showToast('Failed to export PDF.');
-    }
+  const handleExportPdf = () => {
+    setIsPdfPreviewOpen(true);
   };
 
   const handleExportDocx = async () => {
@@ -96,6 +172,41 @@ export default function App() {
     } catch (err) {
       console.error(err);
       showToast('Failed to export TXT.');
+    }
+  };
+
+  const handleExportGoogleDocs = async () => {
+    try {
+      showToast('Preparing Google Docs export...');
+      let token = (window as any)._googleAccessToken || localStorage.getItem('google_docs_access_token');
+
+      if (!token) {
+        try {
+          token = await getGoogleAccessToken();
+        } catch (authErr) {
+          console.warn('Google OAuth token request bypassed or prompt closed:', authErr);
+        }
+      }
+
+      if (token) {
+        showToast('Creating public Google Doc in your Google Drive...');
+        const docUrl = await exportToGoogleDocs(resume, token);
+        setGdocPublicUrl(docUrl);
+        showToast('Public Google Doc created!');
+      } else {
+        showToast('Exporting Google Docs formatted file...');
+        const fileName = `${(resume.personalInfo.fullName || 'Resume').trim().replace(/\s+/g, '_')}_Resume.docx`;
+        await exportToDocx(resume, fileName);
+        setGdocPublicUrl('https://docs.google.com/document/u/0/create');
+        showToast('Downloaded Google Docs document! Click Open Doc to import.');
+      }
+    } catch (err: any) {
+      console.error('Google Docs export error:', err);
+      // Clean fallback if token expired or Drive API error
+      const fileName = `${(resume.personalInfo.fullName || 'Resume').trim().replace(/\s+/g, '_')}_Resume.docx`;
+      await exportToDocx(resume, fileName);
+      setGdocPublicUrl('https://docs.google.com/document/u/0/create');
+      showToast('Downloaded Google Docs document! Click Open Doc to import.');
     }
   };
 
@@ -228,8 +339,9 @@ export default function App() {
     }
   };
 
-  // Server API: AI Job Description Tailoring
+  // Server API: AI Job Description Tailoring with resilient algorithmic matching
   const handleAnalyzeJd = async (jobDescription: string): Promise<JobDescriptionMatch | null> => {
+    let serverResult: JobDescriptionMatch | null = null;
     try {
       const res = await fetch('/api/gemini/tailor', {
         method: 'POST',
@@ -240,52 +352,97 @@ export default function App() {
         })
       });
 
-      const json = await res.json();
-      if (json.success && json.data) {
-        showToast('Job description analyzed for keyword gaps!');
-        return json.data;
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          serverResult = json.data;
+        }
       }
     } catch (err) {
-      console.error('Analyze JD error:', err);
-      showToast('Failed to analyze job description.');
+      console.warn('Server tailor API error, using algorithmic matcher:', err);
     }
-    return null;
+
+    // Comprehensive client-side matcher (ensures missing points, keyword frequency, and 100% optimization are always computed)
+    const localResult = analyzeJobDescriptionMatch(resume, jobDescription);
+
+    if (serverResult) {
+      return {
+        ...localResult,
+        ...serverResult,
+        targetJobTitle: serverResult.targetJobTitle || localResult.targetJobTitle,
+        matchScore: serverResult.matchScore || localResult.matchScore,
+        missingPoints: (serverResult.missingPoints && serverResult.missingPoints.length > 0) ? serverResult.missingPoints : localResult.missingPoints,
+        keywordAnalysis: (serverResult.keywordAnalysis && serverResult.keywordAnalysis.length > 0) ? serverResult.keywordAnalysis : localResult.keywordAnalysis,
+        tailoredSkills: serverResult.tailoredSkills || localResult.tailoredSkills,
+        suggestedSummary: serverResult.suggestedSummary || localResult.suggestedSummary,
+        tailoredBullets: (serverResult.tailoredBullets && serverResult.tailoredBullets.length > 0) ? serverResult.tailoredBullets : localResult.tailoredBullets
+      };
+    }
+
+    return localResult;
   };
 
-  // Apply Tailoring
+  // Apply Tailoring (Summary, Bullets, Skills, and Target Title)
   const handleApplyTailoring = (
     tailoredSummary?: string,
-    tailoredBullets?: JobDescriptionMatch['tailoredBullets']
+    tailoredBullets?: JobDescriptionMatch['tailoredBullets'],
+    tailoredSkills?: JobDescriptionMatch['tailoredSkills'],
+    targetJobTitle?: string
   ) => {
     setResume(prev => {
-      let updatedSummary = prev.summary;
+      const next = { ...prev };
+
+      // 1. Target Title Alignment
+      if (targetJobTitle) {
+        next.personalInfo = {
+          ...next.personalInfo,
+          jobTitle: targetJobTitle
+        };
+      }
+
+      // 2. Summary
       if (tailoredSummary) {
-        updatedSummary = tailoredSummary;
+        next.summary = tailoredSummary;
       }
 
-      let updatedExp = [...prev.workExperience];
+      // 3. Skills (Add all missing skills & tools)
+      if (tailoredSkills) {
+        next.skills = {
+          ...next.skills,
+          hardSkills: Array.from(new Set([...next.skills.hardSkills, ...(tailoredSkills.hardSkills || [])])),
+          toolsAndFrameworks: Array.from(new Set([...next.skills.toolsAndFrameworks, ...(tailoredSkills.toolsAndFrameworks || [])])),
+          softSkills: Array.from(new Set([...next.skills.softSkills, ...(tailoredSkills.softSkills || [])]))
+        };
+      }
+
+      // 4. Experience Bullets
       if (tailoredBullets && tailoredBullets.length > 0) {
-        tailoredBullets.forEach(tb => {
-          if (updatedExp[tb.experienceIndex]) {
-            const exp = updatedExp[tb.experienceIndex];
-            const bulletIdx = exp.bullets.findIndex(b => b === tb.originalBullet);
-            if (bulletIdx !== -1) {
-              const newBullets = [...exp.bullets];
-              newBullets[bulletIdx] = tb.suggestedBullet;
-              updatedExp[tb.experienceIndex] = { ...exp, bullets: newBullets };
+        const updatedWork = next.workExperience.map((exp, expIdx) => {
+          const matchForExp = tailoredBullets.find(tb => tb.experienceIndex === expIdx);
+          if (matchForExp) {
+            const newBullets = [...exp.bullets];
+            const bIdx = newBullets.findIndex(b => b === matchForExp.originalBullet);
+            if (bIdx !== -1) {
+              newBullets[bIdx] = matchForExp.suggestedBullet;
+            } else if (newBullets.length > 0) {
+              newBullets[0] = matchForExp.suggestedBullet;
             }
+            return { ...exp, bullets: newBullets };
           }
+          return exp;
         });
+        next.workExperience = updatedWork;
       }
 
-      return {
-        ...prev,
-        summary: updatedSummary,
-        workExperience: updatedExp
-      };
+      return next;
     });
 
-    showToast('Applied tailored summary and keyword bullet optimizations!');
+    showToast('Applied tailored optimizations! Skills, title, summary & bullets updated.');
+  };
+
+  const handleApplyFullTailoring = (optimizedResume: ResumeData) => {
+    setResume(optimizedResume);
+    showToast('Applied 100% ATS Resume Optimizations!');
   };
 
   return (
@@ -307,35 +464,35 @@ export default function App() {
         onExportPdf={handleExportPdf}
         onExportDocx={handleExportDocx}
         onExportTxt={handleExportTxt}
+        onExportGoogleDocs={handleExportGoogleDocs}
         onLoadDemo={handleLoadDemo}
         onOpenUploadModal={() => setIsUploadModalOpen(true)}
         onOpenAuth={() => setIsAuthModalOpen(true)}
         onOpenSavedResumes={() => setIsSavedResumesModalOpen(true)}
         currentUser={currentUser}
         resumeTitle={resume.title}
+        savedResumesCount={savedResumesCount}
       />
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
         
-        {/* Quick Action Workflow Accelerator Banner */}
-        <ResumeActionBanner
-          onOpenUpload={() => setIsUploadModalOpen(true)}
-          onOpenTailor={() => setActiveTab('tailor')}
-          onOpenChecker={() => setActiveTab('checker')}
-          currentName={resume.personalInfo.fullName}
-          jobCount={resume.workExperience.length}
-          skillCount={resume.skills.hardSkills.length + resume.skills.toolsAndFrameworks.length}
-        />
-
-        {/* Educational ATS Reality Banner */}
-        <AtsExplanationBanner />
-
-        {/* Tab Views */}
-
         {/* TAB 1: RESUME BUILDER & LIVE PREVIEW */}
         {activeTab === 'editor' && (
           <div className="space-y-6">
+            {/* Quick Action Workflow Accelerator Banner */}
+            <ResumeActionBanner
+              onOpenUpload={() => setIsUploadModalOpen(true)}
+              onOpenTailor={() => setActiveTab('tailor')}
+              onOpenChecker={() => setActiveTab('checker')}
+              currentName={resume.personalInfo.fullName}
+              jobCount={resume.workExperience.length}
+              skillCount={resume.skills.hardSkills.length + resume.skills.toolsAndFrameworks.length}
+            />
+
+            {/* Educational ATS Reality Banner */}
+            <AtsExplanationBanner />
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               
               {/* Form Editor */}
@@ -354,55 +511,66 @@ export default function App() {
                   resume={resume}
                   onSelectTemplate={(templateId) => setResume(prev => ({ ...prev, templateId }))}
                   onChangeSettings={(updated) => setResume(prev => ({ ...prev, ...updated }))}
+                  onExportPdf={handleExportPdf}
+                  onExportDocx={handleExportDocx}
+                  onExportGoogleDocs={handleExportGoogleDocs}
+                  onShowToast={showToast}
                 />
               </div>
 
             </div>
 
-            {/* Prominent Run ATS Scan & Diagnostic Test Bar */}
-            <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-xl border border-indigo-900/50 flex flex-col sm:flex-row items-center justify-between gap-4">
+            {/* ATS Diagnostic Audit Callout */}
+            <div className="bg-white rounded-xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="space-y-1 text-center sm:text-left">
                 <div className="flex items-center justify-center sm:justify-start space-x-2">
-                  <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-2xs font-extrabold uppercase px-2.5 py-0.5 rounded-full">
+                  <span className="bg-emerald-50 text-emerald-800 border border-emerald-200/60 text-2xs font-semibold px-2 py-0.5 rounded">
                     {atsReport.overallScore}% Overall Score
                   </span>
-                  <span className="text-slate-400 text-xs">• 28 Automated Portal Diagnostic Checks</span>
+                  <span className="text-slate-400 text-xs">• 30 Strict Portal Diagnostic Checks</span>
                 </div>
-                <h3 className="text-base sm:text-lg font-bold text-white">
-                  Ready to test your newly built resume against Workday, Greenhouse & Taleo?
+                <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                  Ready to test your resume against Workday, Greenhouse, Lever & Taleo?
                 </h3>
-                <p className="text-xs text-slate-300 max-w-xl">
-                  Run a full structural diagnostic scan to detect parsing errors, missing contact details, bullet action verbs, and section order compliance.
+                <p className="text-xs text-slate-500 max-w-xl leading-relaxed">
+                  Run a full diagnostic scan to detect parsing errors, missing contact details, bullet action verbs, and section order compliance.
                 </p>
               </div>
 
               <button
                 onClick={() => {
-                  showToast('Running 28-point Workday, Greenhouse & Taleo ATS diagnostic test...');
+                  showToast('Running 30-point ATS diagnostic test...');
                   setActiveTab('checker');
                 }}
-                className="w-full sm:w-auto shrink-0 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white px-6 py-3 rounded-xl font-bold text-sm shadow-lg hover:shadow-indigo-500/25 transition-all flex items-center justify-center space-x-2 border border-blue-400/30 group"
+                className="w-full sm:w-auto shrink-0 bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 rounded-lg font-semibold text-xs shadow-2xs transition-all flex items-center justify-center space-x-2 cursor-pointer"
               >
-                <span>Run Full ATS Scan & Test</span>
-                <span className="bg-white/20 group-hover:translate-x-1 transition-transform p-1 rounded-md">
-                  →
-                </span>
+                <span>Run Full ATS Audit</span>
+                <span>→</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* TAB 2: 28-CHECK ATS PORTAL SCANNER */}
+        {/* TAB 2: 30-CHECK STRICT ATS PORTAL SCANNER & LIVE TEST */}
         {activeTab === 'checker' && (
-          <AtsCheckerPanel report={atsReport} />
+          <AtsCheckerPanel
+            report={atsReport}
+            resume={resume}
+            onUpdateResume={setResume}
+            onParseRawText={handleParseRawText}
+            onNavigateToTab={setActiveTab}
+            onShowToast={showToast}
+          />
         )}
 
-        {/* TAB 3: JOB DESCRIPTION TAILORING */}
+        {/* TAB 3: JOB DESCRIPTION TAILORING & 100% ATS OPTIMIZER */}
         {activeTab === 'tailor' && (
           <JobTailorModal
             resume={resume}
+            onApplyFullTailoring={handleApplyFullTailoring}
             onApplyTailoring={handleApplyTailoring}
             onAnalyzeJd={handleAnalyzeJd}
+            onShowToast={showToast}
           />
         )}
 
@@ -443,15 +611,89 @@ export default function App() {
       {/* Modal: Saved Resumes & Cloud Storage */}
       <SavedResumesModal
         isOpen={isSavedResumesModalOpen}
-        onClose={() => setIsSavedResumesModalOpen(false)}
+        onClose={() => {
+          setIsSavedResumesModalOpen(false);
+          syncCloudResumes();
+        }}
         currentUser={currentUser}
         currentResume={resume}
-        onLoadResume={setResume}
+        onLoadResume={(r) => {
+          setResume(r);
+          syncCloudResumes();
+        }}
         onShowToast={showToast}
         onOpenAuth={() => {
           setIsSavedResumesModalOpen(false);
           setIsAuthModalOpen(true);
         }}
+      />
+
+      {/* Modal: Public Google Docs Link */}
+      {gdocPublicUrl && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                  G
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 text-base leading-tight">Google Docs Link Generated</h3>
+                  <p className="text-2xs text-emerald-600 font-medium">Public viewable document</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setGdocPublicUrl(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="py-4 space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Your resume was exported to Google Docs and converted into a <strong>public viewable Google Doc</strong>. Anyone with this link can view your formatted resume.
+              </p>
+
+              <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                <input 
+                  type="text" 
+                  readOnly 
+                  value={gdocPublicUrl} 
+                  className="bg-transparent text-xs text-slate-700 font-mono w-full focus:outline-hidden select-all"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(gdocPublicUrl);
+                    showToast('Public link copied to clipboard!');
+                  }}
+                  className="w-full bg-slate-800 hover:bg-slate-900 text-white font-medium text-xs py-2.5 px-3 rounded-xl transition-all shadow-xs flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  <span>📋 Copy Link</span>
+                </button>
+                <a
+                  href={gdocPublicUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs py-2.5 px-3 rounded-xl transition-all shadow-xs flex items-center justify-center space-x-1.5 cursor-pointer text-center"
+                >
+                  <span>🚀 Open Doc</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* High-Fidelity PDF Preview Modal */}
+      <PdfPreviewModal
+        isOpen={isPdfPreviewOpen}
+        onClose={() => setIsPdfPreviewOpen(false)}
+        resume={resume}
+        onShowToast={showToast}
       />
 
     </div>

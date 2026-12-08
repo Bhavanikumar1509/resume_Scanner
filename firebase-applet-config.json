@@ -1,12 +1,11 @@
 {
-  "projectId": "phonic-basis-7dpgw",
-  "appId": "1:600775887576:web:8081f9465ebb1833bce5ad",
-  "apiKey": "AIzaSyBDBHoSGaxPb6Rv48Y1guCEM4v2moel28U",
-  "authDomain": "phonic-basis-7dpgw.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-resumeupaiatsres-45a6a52a-0678-4bc7-81d2-da43765b62e6",
-  "storageBucket": "phonic-basis-7dpgw.firebasestorage.app",
-  "messagingSenderId": "600775887576",
+  "projectId": "absolute-streamer-j94fq",
+  "appId": "1:818616958850:web:a37f35c3ba3760489b999b",
+  "apiKey": "AIzaSyAnVQF8SGqheGnG6Lp8NZaidtgCZraiz-g",
+  "authDomain": "absolute-streamer-j94fq.firebaseapp.com",
+  "storageBucket": "absolute-streamer-j94fq.firebasestorage.app",
+  "messagingSenderId": "818616958850",
   "measurementId": "",
-  "oAuthClientId": "600775887576-n0om1bm8lqrci5ajnn1svkk0lkiu0rfs.apps.googleusercontent.com",
+  "oAuthClientId": "818616958850-99ilole5mve70itk617eut7a43qotr9s.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
